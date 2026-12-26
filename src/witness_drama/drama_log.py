@@ -1,5 +1,6 @@
 """Finds the mod's folder and writes a small log file there."""
 import os
+import re
 import time
 import traceback
 
@@ -15,7 +16,44 @@ def mod_folder():
     return os.path.dirname(path)
 
 
+def sim_name(sim_id):
+    import services                             # only exists inside the game
+    info = services.sim_info_manager().get(int(sim_id))
+    return '{} {}'.format(info.first_name, info.last_name) if info \
+        else 'Unknown Sim {}'.format(sim_id)
+
+
+def _memory_names(match):
+    """Turn 'memory #2' into 'memory #2 [who it is about]'."""
+    from witness_drama import witness_memory    # avoids a circle
+    event = next((e for e in witness_memory.all_events()
+                  if e['id'] == int(match.group(1))), None)
+    if event is None:
+        return match.group(0)
+    if event.get('crush'):
+        about = '{} -> {}'.format(
+            sim_name(event['witness']), sim_name(event['crush']))
+    else:
+        about = '{} about {} + {}'.format(
+            sim_name(event['witness']), *map(sim_name, event['couple']))
+    return '{} [{}]'.format(match.group(0), about)
+
+
+def with_names(message):
+    """Replace Sim ids by names. If that fails, keep the message as it was."""
+    try:
+        # 'Name [id]' already has its name, so leave that id alone.
+        text = re.sub(r'(?<!\w \[)(?<![\w.])\d{12,}\b(?!\.\d)', lambda m: sim_name(m.group(0)),
+                      message)
+        if not text.startswith('COMMAND'):      # those already have names
+            text = re.sub(r'memory #(\d+)', _memory_names, text)
+        return text
+    except Exception:
+        return message
+
+
 def log(message):
+    message = with_names(str(message))
     try:
         name = os.path.join(mod_folder(), 'WitnessDrama.log')
         with open(name, 'a', encoding='utf-8') as f:

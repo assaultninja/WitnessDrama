@@ -1,8 +1,11 @@
 """Makes Sims act out a scene with the game's own social animations."""
+import re
+
 import services
 import sims4.resources
 from event_testing.results import TestResult
 from interactions.aop import AffordanceObjectPair
+from interactions.base.super_interaction import SuperInteraction
 from interactions.context import InteractionContext
 from interactions.interaction_finisher import FinishingType
 from interactions.priority import Priority
@@ -10,8 +13,9 @@ from interactions.utils.outcome import InteractionOutcomeSingle
 from interactions.utils.outcome_enums import OutcomeResult
 
 from witness_drama import drama_config as config
-from witness_drama import positive_reactions, witness_memory
-from witness_drama.drama_log import log, log_error
+from witness_drama import (
+    drama_settings, positive_reactions, witness_detection, witness_memory)
+from witness_drama.drama_log import log, log_error, sim_name
 
 # Ways the game ends an action that did not get to play properly.
 INTERRUPTED = ('KILLED', 'DISPLACED', 'RESET', 'SI_FINISHED', 'FAILED_TESTS',
@@ -70,59 +74,167 @@ def _make_welcome(action):
     return True
 
 
+def _pair(actor, other):
+    return '{} -> {}'.format(sim_name(actor.sim_id), sim_name(other.sim_id))
+
+
+# Part of the game's reason, in lower case: what the pop-up says instead.
+REASONS = (
+    ('incest', 'the game says they are related'),
+    ('in sex', 'one of them is busy in a WickedWhims scene'),
+    ('score', 'their relationship or mood is not right for it'),
+    ('mood', 'they are not in the right mood'),
+    ('trait', 'one of them lacks a trait it needs'),
+    ('context', 'the conversation is not right for it'),
+    ('posture', 'they are not in the right position'),
+)
+
+
+def _plain_name(name):
+    """'mixer_social_DipKiss_targeted_...' becomes 'Dip Kiss'."""
+    if 'AutoStart_AskForSex' in name:
+        return 'Make a Move'
+    short = re.sub(r'^(mixer_social_|.*_Romance_)', '', name)
+    short = re.split(r'_(?:targeted|romance|mean)', short, flags=re.I)[0]
+    return re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', short.replace('_', ' '))
+
+
+def _plain_reason(reason):
+    text = str(reason)
+    for part, meaning in REASONS:
+        if part in text.lower():
+            return meaning
+    text = re.sub(r'<[^<>]*Result:?|[<>]', '', text).strip()
+    return text[:100] if text not in ('', 'None', 'False') \
+        else 'the game gave no reason'
+
+
+def _tell_player(kind, actor, other, failed, action, used):
+    """Pop-up: which romantic actions were tried, and why they failed."""
+    try:
+        if not failed or kind not in ROMANTIC or \
+                not drama_settings.get('try_messages') or \
+                not drama_settings.may_show(actor.sim_info, other.sim_info):
+            return
+        lines = ['Tried {}. Failed: {}.'.format(_plain_name(n), _plain_reason(r))
+                 if n else 'Could not start: {}.'.format(r) for n, r in failed]
+        if not action:
+            lines.append('Nothing could be played.')
+        elif used in [n for n, _ in failed]:
+            lines.append('Played {} anyway.'.format(_plain_name(used)))
+        else:
+            lines.append('Used {} instead.'.format(_plain_name(used)))
+        witness_detection.show_message(
+            actor.sim_info, '{} -> {}: {}'.format(
+                actor.sim_info.first_name, other.sim_info.first_name,
+                kind.replace('_', ' ')), '\n'.join(lines))
+    except Exception:
+        log_error('show what was tried')
+
+
+def _push_super(affordance, actor, other, context, failed):
+    """Start a full interaction, such as a pie menu choice.
+
+    These cannot run inside a chat like the small social actions do. They are
+    never forced: if the game or their own mod refuses, nothing happens.
+    """
+    result = actor.push_super_affordance(affordance, other, context)
+    if not result:
+        log('ANIMATION the game refused {} ({}): {}'.format(
+            affordance.__name__, _pair(actor, other), result))
+        failed.append((affordance.__name__, result))
+        return None
+    log('ANIMATION started {} ({})'.format(
+        affordance.__name__, _pair(actor, other)))
+    return result.interaction
+
+
 def play(kind, actor, other, chat):
-    """Make actor do this to other. Returns the action, or None.
+    """Make actor do this to other. Returns the action, or None."""
+    failed = []                     # (interaction name, reason)
+    action, used = _play(kind, actor, other, chat, failed)
+    _tell_player(kind, actor, other, failed, action, used)
+    return action
+
+
+def _play(kind, actor, other, chat, failed):
+    """Returns the action and its name, and fills in the failed list.
 
     Actions the game allows come first. If its mood or score rules block them
     all, the forced one plays anyway, but never past our own adult and family
     check, because forcing also skips the game's checks.
     """
     if chat is None or chat.is_finishing or not _allowed(kind, actor, other):
-        log('ANIMATION {} skipped: {}'.format(
-            kind, 'no open chat' if chat is None or chat.is_finishing
-            else 'not allowed for these Sims'))
-        return None
+        reason = 'no open chat' if chat is None or chat.is_finishing \
+            else 'not allowed for these Sims'
+        log('ANIMATION {} ({}) skipped: {}'.format(
+            kind, _pair(actor, other), reason))
+        failed.append((None, reason))
+        return None, None
     try:
         _introduce(actor, other)
     except Exception:
         log_error('introduce')
     manager = services.get_instance_manager(sims4.resources.Types.INTERACTION)
     names = config.ROMANCE_ACTIONS.get(kind) or config.SCENE_ACTIONS[kind]
+    if isinstance(names, str):      # one name written without its comma
+        names = (names,)
     by_name = {c.__name__: c for c in manager.types.values()
                if c.__name__ in names}
-    tries = [(n, False) for n in names] + [
-        (config.ROMANCE_FORCED.get(kind, names[0]), True)]
+    tries = [(n, False) for n in names]
+    forced_name = config.ROMANCE_FORCED.get(kind, names[0])
+    if forced_name:
+        tries.append((forced_name, True))
     for name, forced in tries:
         if name not in by_name:
+            log('ANIMATION cannot find ' + name)
+            failed.append((name, 'it is not installed'))
+            continue
+        is_super = issubclass(by_name[name], SuperInteraction)
+        if is_super and forced:
             continue
         context = InteractionContext(
             actor, InteractionContext.SOURCE_SCRIPT, Priority.Critical)
         try:
+            if is_super:
+                action = _push_super(
+                    by_name[name], actor, other, context, failed)
+                if action is None:
+                    continue
+                return action, name
             pair = AffordanceObjectPair(
                 by_name[name], other, chat.affordance, chat)
             if not forced:
                 allowed = pair.test(context)
                 if not allowed:
-                    log('ANIMATION the game refused {}: {}'.format(name, allowed))
+                    log('ANIMATION the game refused {} ({}): {}'.format(
+                        name, _pair(actor, other), allowed))
+                    failed.append((name, allowed))
                     continue
             made = pair.interaction_factory(context)
             if made:
                 action = made.interaction
                 if kind not in HOSTILE and not _make_welcome(action) and forced:
                     log('ANIMATION {} could be rejected, skipped'.format(name))
+                    failed.append((name, 'the other Sim could reject it'))
                     continue
                 if forced:      # the game tests again just before playing
                     action.test = lambda *_, **__: TestResult(True)
                 made = pair.execute_interaction(action)
         except Exception:
             log_error('play ' + name)
+            failed.append((name, 'an error, see WitnessDrama.log'))
             continue
         if made:
-            log('ANIMATION {} {}'.format('forcing' if forced else 'playing', name))
-            return action
+            log('ANIMATION {} {} ({})'.format(
+                'forcing' if forced else 'playing', name,
+                _pair(actor, other)))
+            return action, name
         log('ANIMATION could not start {}: {}'.format(name, made))
-    log('ANIMATION no animation was possible, text only')
-    return None
+        failed.append((name, made))
+    log('ANIMATION no animation was possible ({}), text only'.format(
+        _pair(actor, other)))
+    return None, None
 
 
 def chat_of(sim, chat):
@@ -145,6 +257,8 @@ def log_end(action):
 
 
 def was_interrupted(action):
+    if isinstance(action, SuperInteraction):
+        return False                # it only starts something, never replay it
     if getattr(action, 'global_outcome_result', None) is not None:
         return False                # it got as far as its result, so it played
     ending = str(getattr(action, 'finishing_type', '')).split('.')[-1]
@@ -169,7 +283,8 @@ class Performance:
         self.closing = False
         self.over = False
         self.part_until = 0
-        log('SCENE begins, friendship {}'.format(self._friendship()))
+        log('SCENE begins ({}), friendship {}'.format(
+            _pair(witness, target), self._friendship()))
         self.end_at = witness_memory.now_minutes() + \
             config.SCENE_MAX_SIM_MINUTES
 
@@ -241,7 +356,8 @@ class Performance:
     def stop(self):
         """End our chat, or the Sims may drift into flirting or joking."""
         self.over = True
-        log('SCENE over, friendship {}'.format(self._friendship()))
+        log('SCENE over ({}), friendship {}'.format(
+            ' + '.join(map(sim_name, self.sims)), self._friendship()))
         if self.chat is None or self.chat.is_finishing:
             return
         try:

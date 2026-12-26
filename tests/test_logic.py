@@ -65,6 +65,9 @@ def tested(*groups): return types.SimpleNamespace(_tested_outcomes=[types.Simple
 AOP.outcome=tested([act('f')],[act('s','good')])
 mod('interactions.utils.outcome',InteractionOutcomeSingle=Single)
 mod('interactions.aop',AffordanceObjectPair=AOP)
+class Super: is_finishing=False
+mod('interactions.base').__path__=[]; mod('interactions.base.super_interaction',SuperInteraction=Super)
+MOVE='TURBODRIVER:WickedWhims_AutoStart_AskForSex_Adaptive'
 mod('interactions.priority',Priority=types.SimpleNamespace(High=2,Critical=3)); mod('interactions.context',InteractionContext=type('IC',(),{'SOURCE_SCRIPT':1,'__init__':lambda s,sim,*a:setattr(s,'sim',sim)})); mod('sims4.localization',LocalizationHelperTuning=types.SimpleNamespace(get_raw_text=str))
 class Dlg:
     shown=[]
@@ -83,7 +86,7 @@ class Zone:
     def on_loading_screen_animation_finished(self): return 'ok'
 mod('zone',Zone=Zone)
 from witness_drama import drama_config, drama_log, witness_memory as mem, witness_detection as det, delayed_confrontation as dc, branching_dialogue as bd, gossip_system as gs, positive_reactions as pr, slow_romance as sr, drama_settings as ds, animations as an
-TYPES.update({n:type(n,(),{}) for d in (drama_config.ROMANCE_ACTIONS,drama_config.SCENE_ACTIONS) for v in d.values() for n in v}); drama_config.SHOW_TEST_NOTIFICATIONS=False; drama_config.SUPPORTIVE_CHANCE=drama_config.ATTRACTED_CHANCE=0
+TYPES.update({n:type(n,(Super,) if n==MOVE else (),{}) for d in (drama_config.ROMANCE_ACTIONS,drama_config.SCENE_ACTIONS) for v in d.values() for n in v}); drama_config.SHOW_TEST_NOTIFICATIONS=False; drama_config.SUPPORTIVE_CHANCE=drama_config.ATTRACTED_CHANCE=0
 FOLDER=tempfile.mkdtemp(); mem.mod_folder=ds.mod_folder=lambda:FOLDER
 ERR=[]; det.log_error=lambda w:ERR.append((w,sys.exc_info()))
 N=[0]
@@ -301,6 +304,15 @@ class Kind(unittest.TestCase):
     def test_no_attraction_when_not_allowed(s):
         for obj,k,v in ((s.a.sim_info,'gender','m'),(s.a.sim_info,'is_young_adult_or_older',False),(s.w.sim_info,'is_young_adult_or_older',False),(s.w.sim_info.genealogy,'s',[1]),(s.w.sim_info,'so',[s.a.sim_info])):
             old=getattr(obj,k); setattr(obj,k,v); s.assertEqual(dc.set_mood('attracted'),0,k); s.assertNotIn('crush',s.e); setattr(obj,k,old)
+    def test_only_the_cheater_attracts(s):
+        s.assertEqual(dc.set_mood('attracted'),1); s.a.sim_info.so=[]; s.b.sim_info.so=[INFOS[4]]
+        s.assertEqual(dc.set_mood('attracted'),0); s.assertNotIn('crush',s.e); s.assertEqual(s.e['attitude'],'hurt')
+    def test_fellow_witnesses_never_attract(s):
+        F=pr.are_fellow_witnesses; me,crush=s.w.sim_id,s.a.sim_id
+        s.assertEqual(dc.set_mood('attracted'),1); s.assertFalse(F(me,crush))
+        x=dict(s.e,id=50,witness=crush,couple=list(s.e['couple'])[::-1],observed=False); mem._events.append(x)
+        s.assertFalse(F(me,crush)); x['observed']=True; s.assertTrue(F(me,crush)); s.assertTrue(F(crush,me))
+        s.assertIsNone(pr.crush_of(s.e)); x['couple']=[8,9]; s.assertFalse(F(me,crush)); s.assertEqual(pr.crush_of(s.e),crush); mem._events.remove(x)
     def test_rechecked_at_the_scene(s):
         dc.set_mood('attracted'); s.w.sim_info.genealogy.s=[1]; s.tick(); s.assertEqual(SCORES,[]); s.assertEqual(s.msg,[])
     def test_family_supportive_without_romance(s):
@@ -352,7 +364,7 @@ class Romance(unittest.TestCase):
         finally: bd.weighted=old
     def test_full_story(s):
         s.step(0); s.rest(); s.assertEqual(s.w.ended,[('n',)]); s.kiss('kiss_back'); s.rest(); s.step(0); s.rest()
-        A=drama_config.ROMANCE_ACTIONS; s.assertEqual(AOP.played,[A[k][0] for k in ('tease','kiss','kiss_back','makeout')]); s.assertEqual(AOP.by,[3,3,1,3]); s.assertEqual(sr.waiting(),[]); s.assertEqual(BITS,[MET])
+        A=drama_config.ROMANCE_ACTIONS; s.assertEqual(AOP.played,[A[k][0] for k in ('tease','kiss','kiss_back')]); s.assertEqual(s.w.pushed.__name__,A['makeout'][0]); s.assertEqual(AOP.by,[3,3,1]); s.assertEqual(sr.waiting(),[]); s.assertEqual(BITS,[MET])
     def test_kiss_never_asks_and_waits(s):
         s.step(0); s.rest(); s.step(None); s.assertEqual(Dlg.shown,[]); s.assertEqual(AOP.played[-1],KISS); n=len(AOP.played); s.r._tick(None); s.assertEqual(len(AOP.played),n)
         NOW[0]+=31; s.r._tick(None); s.assertEqual(len(AOP.played),n+1); s.assertEqual(AOP.by[-1],1)
@@ -379,9 +391,60 @@ class Romance(unittest.TestCase):
                 s.assertEqual(AOP.played[0],first); s.assertIsNone(s.r.scene); s.assertEqual(len(s.msg),1)
                 if first==SLAP: s.assertEqual((AOP.by,'YellAT' in AOP.played[1],s.e['kiss_reaction']),([3,1],True,'slap')); s.assertNotIn('romance',s.e); s.assertIn('S2',s.msg[0][2]); s.assertNotIn('{',s.msg[0][2])
         for x in list(sr.romance_lines.SLAP['text'])+list(sr.romance_lines.SLAP['after'])+[sr.romance_lines.SLAP['title']]: s.assertNotIn('{',x.format(witness='a',target='b',other='c'))
+    def test_super_is_pushed_not_forced(s):
+        chat=types.SimpleNamespace(is_finishing=False,affordance=CHAT); A=drama_config.ROMANCE_ACTIONS; old=A['makeout']
+        try:
+            for names in ((MOVE,),MOVE):
+                A['makeout']=names; s.w.pushed=None; s.assertIsNotNone(an.play('makeout',s.w,s.a,chat)); s.assertEqual(s.w.pushed.__name__,MOVE)
+        finally: A['makeout']=old
+        n=[]; s.w.push_super_affordance=lambda *a:n.append(a); s.assertIsNotNone(an.play('makeout',s.w,s.a,chat)); s.assertEqual((len(n),AOP.played,AOP.forced),(1,[A['makeout'][1]],[]))
+        AOP.played.clear(); AOP.refuse=A['makeout']; s.assertIsNone(an.play('makeout',s.w,s.a,chat)); s.assertEqual((len(n),AOP.played,AOP.forced),(2,[],[])); AOP.refuse=()
+        s.a.sim_info.is_young_adult_or_older=False; s.assertIsNone(an.play('makeout',s.w,s.a,chat)); s.assertEqual(len(n),2)
+        x=Super(); x.is_finishing=True; x.finishing_type='F.KILLED'; s.assertFalse(an.was_interrupted(x))
+    def test_popup_says_what_failed(s):
+        chat=types.SimpleNamespace(is_finishing=False,affordance=CHAT); A=drama_config.ROMANCE_ACTIONS['makeout']; s.a.sim_info.is_selectable=True
+        s.msg.clear(); an.play('makeout',s.w,s.a,chat); s.assertEqual(s.msg,[])
+        s.w.push_super_affordance=lambda *a:None; an.play('makeout',s.w,s.a,chat); m,=s.msg
+        s.assertEqual(m[1],'S3 -> S1: makeout'); s.assertEqual(m[2],'Tried Make a Move. Failed: the game gave no reason.\nUsed Steamy Makeout instead.')
+        s.msg.clear(); AOP.refuse=A; an.play('makeout',s.w,s.a,chat); s.assertEqual(s.msg[0][2].count('Tried'),10); s.assertTrue(s.msg[0][2].endswith('Nothing could be played.')); s.assertNotIn('_',s.msg[0][2])
+        s.msg.clear(); ds._values['try_messages']=False
+        try: an.play('makeout',s.w,s.a,chat); s.assertEqual(s.msg,[])
+        finally: ds._values.clear(); AOP.refuse=()
+        R=an._plain_reason; s.assertIn('related',R('Not available because it violates the incest rules.')); s.assertIn('WickedWhims',R('<EnqueueResult: Subject is in sex. <ExecuteResult: False: (None)>>')); s.assertEqual(R('Too far away'),'Too far away')
+        s.msg.clear(); AOP.refuse=drama_config.ROMANCE_ACTIONS['kiss']; an.play('kiss',s.w,s.a,chat); AOP.refuse=(); s.assertTrue(s.msg[0][2].endswith('Played Passionate Kiss anyway.'))
+    def test_log_uses_names(s):
+        big=213384082362139936; Info(big)
+        s.assertEqual(drama_log.with_names('told %d'%big),'told S%d X'%big)
+        s.assertEqual(drama_log.with_names('S1 X [%d] c: [%d]'%(big,big)),'S1 X [%d] c: [S%d X]'%(big,big))
+        s.assertEqual(drama_log.with_names('friendship 66.41874694824219'),'friendship 66.41874694824219'); s.assertEqual(drama_log.with_names('%d.'%big),'S%d X.'%big)
+        n=s.e['id']; s.assertEqual(drama_log.with_names('ROMANCE memory #%d kiss'%n),'ROMANCE memory #%d [S3 X -> S1 X] kiss'%n)
+        crush=s.e.pop('crush'); s.assertEqual(drama_log.with_names('memory #%d'%n),'memory #%d [S3 X about S1 X + S2 X]'%n); s.e['crush']=crush
+        s.assertEqual(drama_log.with_names('memory #999'),'memory #999'); s.assertEqual(drama_log.with_names('x %d'%(big+1)),'x Unknown Sim %d'%(big+1))
+        old=an.log; got=[]; an.log=got.append
+        try: an.play('makeout',s.w,s.a,types.SimpleNamespace(is_finishing=False,affordance=CHAT))
+        finally: an.log=old
+        s.assertIn('ANIMATION started %s (S3 X -> S1 X)'%MOVE,got)
+    def test_commands_log_names(s):
+        class Cmd:
+            def __init__(c,*a,**k): pass
+            def __call__(c,f): return f
+        m=mod('sims4.commands',Command=Cmd,CommandType=types.SimpleNamespace(Live=1),CheatOutput=lambda c:shown.append); shown=[]; sys.modules['sims4'].commands=m
+        from witness_drama import drama_commands as c
+        old=c.log,c.log_error,c.sims4.commands; got=[]; c.log=got.append; c.log_error=lambda w:ERR.append((w,sys.exc_info())); c.sims4.commands=m
+        try:
+            c.drama_kiss(); s.assertEqual(got[0],'COMMAND drama.kiss (version {}): 1 ready'.format(c.__version__)); c.drama_status(); s.assertIn(c.__version__,got.pop()); s.assertIn('S3 X -> S1 X, next step: kiss',got[1]); s.assertNotIn('must wait',got[1])
+            s.assertTrue(any('S3 X -> S1 X' in x for x in shown)); shown.clear(); got.clear(); s.a.sleeping=True; c.drama_romance(); s.assertIn('must wait: S1 X is asleep',got[1])
+            got.clear(); c.drama_gossip(); s.assertTrue(got[0].startswith('COMMAND drama.gossip'))
+            s.e['relations']['2']='friend'
+            for f in (c.drama_confront,c.drama_again,lambda:c.drama_mood('hurt')): got.clear(); f(); s.assertTrue(got)
+            s.assertIn('S3 X will talk to S2 X (hurt)',got[1]); shown.clear(); c.drama_mood('attracted'); s.assertEqual(len(shown),2); s.assertIn('1 witness(es) are now attracted',shown[0]); s.assertIn('S3 X is attracted to S1 X',shown[1])
+        finally: c.log,c.log_error,c.sims4.commands=old
+    def test_running_story_of_fellow_witnesses_ends(s):
+        x=dict(s.e,id=50,witness=s.e['crush'],status='confronted'); x.pop('romance'); mem._events.append(x)
+        sr.make_kiss_due(); x.pop('romance',None); s.r._tick(None); s.assertNotIn('romance',s.e); s.assertIsNone(s.r.scene); s.assertEqual(AOP.played,[])
     def test_kiss_command(s): s.assertEqual(sr.make_kiss_due(),1); s.step(None); s.assertEqual(AOP.played,[KISS])
     def test_all_forced_names_known(s):
-        for k,n in drama_config.ROMANCE_FORCED.items(): s.assertIn(n,drama_config.ROMANCE_ACTIONS[k])
+        for k,n in drama_config.ROMANCE_FORCED.items(): n is None or s.assertIn(n,drama_config.ROMANCE_ACTIONS[k])
     def test_waits_between_steps(s): s.r._tick(None); s.assertIsNone(s.r.scene); s.step(0); s.rest(); s.r._tick(None); s.assertIsNone(s.r.scene)
     def test_scolding_ends_it(s):
         s.step(0); s.rest(); s.kiss('scold'); s.assertEqual(AOP.played[-1],drama_config.ROMANCE_ACTIONS['scold'][0]); s.assertNotIn('romance',s.e); s.assertIn((3,1,-15,'romance'),SCORES); s.rest(); s.assertIsNone(s.r.scene)

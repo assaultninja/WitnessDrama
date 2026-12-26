@@ -26,16 +26,36 @@ def may_be_attracted(witness, other):
     if config.ATTRACTION_OPPOSITE_GENDER_ONLY and \
             witness.gender == other.gender:
         return False
-    if witness_detection.are_related(witness, other):
-        return False
+    # if witness_detection.are_related(witness, other):
+    #     return False
     return witness_detection.relation_to_witness(witness, other) not in (
         'spouse', 'partner')
 
 
 def may_grow_closer(witness, other):
     """Like may_be_attracted, but they may have become partners since."""
-    return witness.is_young_adult_or_older and other.is_young_adult_or_older \
-        and not witness_detection.are_related(witness, other)
+    return True
+#witness.is_young_adult_or_older and other.is_young_adult_or_older \
+        # and not witness_detection.are_related(witness, other)
+
+
+def is_cheating(info, event):
+    """True if one of the betrayed Sims in this memory is this Sim's partner."""
+    partners = {p.sim_id for p in
+                info.get_significant_other_sim_info(return_all=True) or ()}
+    partners.add(info.spouse_sim_id)
+    return any(i in partners for i in event['betrayed'])
+
+
+def are_fellow_witnesses(sim_id, other_id):
+    """True if these two both saw the same couple's affair.
+
+    Only real sightings count, not stories they heard as gossip.
+    """
+    def couples_seen_by(witness_id):
+        return {frozenset(e['couple']) for e in witness_memory.all_events()
+                if e['witness'] == witness_id and e['observed']}
+    return bool(couples_seen_by(sim_id) & couples_seen_by(other_id))
 
 
 def crush_of(event):
@@ -45,6 +65,8 @@ def crush_of(event):
     if witness is None or event['witness'] in event['betrayed']:
         return None
     options = [i for i in event['couple'] if manager.get(i) is not None
+            #    and is_cheating(manager.get(i), event)
+               and not are_fellow_witnesses(event['witness'], i)
                and may_be_attracted(witness, manager.get(i))]
     return random.choice(options) if options else None
 

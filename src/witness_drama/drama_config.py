@@ -114,10 +114,20 @@ ROMANCE_ACTIONS = {
             'mixer_social_DeepConversation_targeted_Friendly_MiddleScore'),
     'kiss_back': ('mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
                   'mixer_social_Kiss_targeted_romance_middleScore'),
-    'makeout': ('mixer_social_SitIntimate_MakeOut_targeted_romance_highScore',
-                'mixer_social_FrenziedKiss_targeted_romance_emotionSpecific',
-                'mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
-                'mixer_social_Kiss_targeted_romance_middleScore'),
+    # The Physical Intimacy menu, strongest first. The first one the game allows
+    # is used. Move a line up to prefer it. Every line needs its comma.
+    'makeout': (
+        'TURBODRIVER:WickedWhims_AutoStart_AskForSex_Adaptive',  # Make a Move
+        'mixer_social_SteamyMakeout_targeted_romance_middleScore',
+        'mixer_social_SitIntimate_MakeOut_targeted_romance_highScore',
+        'TURBODRIVER:WickedWhims_AffSocial_Romance_PassionateGroping',
+        'TURBODRIVER:WickedWhims_AffSocial_Romance_LongKiss',
+        'mixer_social_FrenziedKiss_targeted_romance_emotionSpecific',
+        'mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
+        'mixer_social_DipKiss_targeted_romance_middleScore',
+        'mixer_social_KissNeck_targeted_romance_middleScore',
+        'mixer_social_Kiss_targeted_romance_middleScore',
+    ),
 }
 
 # If the game's mood or score rules block every action above, play this one
@@ -125,7 +135,7 @@ ROMANCE_ACTIONS = {
 ROMANCE_FORCED = {
     'tease': 'mixer_social_Flirt_targeted_romance_alwaysOn',
     'kiss': 'mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
-    'makeout': 'mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
+    'makeout': None,            # never forced
     'scold': 'mixer_social_YellAT_targeted_mean',
     'shy': 'mixer_social_ShareInsecurities_targeted_friendly_emotionSpecific',
     'kiss_back': 'mixer_social_PassionateKiss_targeted_romance_emotionSpecific',

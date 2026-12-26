@@ -249,6 +249,13 @@ class SlowRomance:
                 witness_memory.save()
                 log('ROMANCE memory #{} ended: not allowed'.format(event['id']))
                 continue
+            if positive_reactions.are_fellow_witnesses(
+                    event['witness'], event['crush']):
+                event.pop('romance')        # a story from before this rule
+                witness_memory.save()
+                log('ROMANCE memory #{} ended: both are witnesses of the same '
+                    'affair'.format(event['id']))
+                continue
             result = delayed_confrontation.walk_over(witness, target)
             if result is None:
                 event['romance']['next_at'] = \

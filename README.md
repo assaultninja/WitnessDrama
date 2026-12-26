@@ -78,5 +78,5 @@ Press Ctrl+Shift+C to open the cheat box.
 | `drama.kiss` | Goes straight to the kiss step |
 | `drama.gossip` | Lets witnesses gossip without waiting |
 | `drama.settings` | Shows the settings |
-| `drama.set my_choices off` | Changes a setting. Also `npc_stories` and `npc_messages`, `on` or `off` |
+| `drama.set my_choices off` | Changes a setting. Also `npc_stories`, `npc_messages` and `try_messages` (which romantic actions failed, and why), `on` or `off` |
 | `drama.clear` | **Deletes all memories** for this save |

@@ -14,7 +14,7 @@ from ui.ui_dialog_notification import UiDialogNotification
 from zone import Zone
 
 from witness_drama import drama_config as config
-from witness_drama import drama_settings, witness_memory
+from witness_drama import __version__, drama_settings, witness_memory
 from witness_drama.drama_log import log, log_error
 
 recent_checks = []          # last few decisions, shown by the cheat command
@@ -339,8 +339,8 @@ def start():
     delayed_confrontation.director.start()
     gossip_system.gossip.start()
     slow_romance.romance.start()
-    log('Detection started, {} memories loaded'.format(
-        len(witness_memory.all_events())))
+    log('Witness Drama {} started, {} memories loaded'.format(
+        __version__, len(witness_memory.all_events())))
 
 
 def _add_start_hook(original):

@@ -11,6 +11,7 @@ from witness_drama.drama_log import log_error, mod_folder
 OPTIONS = {
     'npc_stories': (True, 'Sims you do not play act on their own'),
     'npc_messages': (True, 'show pop-ups about Sims you do not play'),
+    'try_messages': (True, 'show which romantic actions failed, and why'),
     'my_choices': (True, 'ask you what your own Sims do; off = they decide'),
 }
 _values = {}
