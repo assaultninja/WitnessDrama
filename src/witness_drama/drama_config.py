@@ -89,16 +89,14 @@ ATTRACTED_ROMANCE = {'welcome': 30, 'friendly': 8, 'decline': 0}
 ROMANCE_CHECK_SIM_MINUTES = 1
 ROMANCE_MIN_HOURS = 8           # time between teasing, kiss and making out
 ROMANCE_MAX_HOURS = 24
-ROMANCE_SCENE_SIM_MINUTES = 20  # then the chat ends
 
 # Chance in percent that a Sim you do not control accepts. Their romance
 # score is added to this, up to 90.
-ROMANCE_BASE_CHANCE = {'tease': 55, 'kiss': 35, 'makeout': 35}
+ROMANCE_BASE_CHANCE = {'tease': 55, 'makeout': 35}
 
 # (friendship, romance) for each answer.
 ROMANCE_CHANGES = {
     'tease': {'accept': (5, 10), 'refuse': (-5, 0)},
-    'kiss': {'accept': (5, 20), 'refuse': (-12, -15)},
     'makeout': {'accept': (5, 25), 'refuse': (0, 0)},
 }
 
@@ -106,14 +104,71 @@ ROMANCE_CHANGES = {
 # is tried. The sitting one only works while both Sims cuddle on a seat.
 ROMANCE_ACTIONS = {
     'tease': ('mixer_social_Flirt_targeted_romance_alwaysOn',),
-    'kiss': ('mixer_social_FirstKiss_targeted_romance_STC',
-             'mixer_social_Kiss_targeted_romance_middleScore',
-             'mixer_social_PassionateKiss_targeted_romance_emotionSpecific'),
+    'kiss': ('mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
+             'mixer_social_FirstKiss_targeted_romance_STC',
+             'mixer_social_Kiss_targeted_romance_middleScore'),
+    # What the kissed Sim does afterwards.
+    'scold': ('mixer_social_YellAT_targeted_mean',
+              'mixer_social_Insult_Mean_STC'),
+    'shy': ('mixer_social_ShareInsecurities_targeted_friendly_emotionSpecific',
+            'mixer_social_DeepConversation_targeted_Friendly_MiddleScore'),
+    'kiss_back': ('mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
+                  'mixer_social_Kiss_targeted_romance_middleScore'),
     'makeout': ('mixer_social_SitIntimate_MakeOut_targeted_romance_highScore',
                 'mixer_social_FrenziedKiss_targeted_romance_emotionSpecific',
                 'mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
                 'mixer_social_Kiss_targeted_romance_middleScore'),
 }
+
+# If the game's mood or score rules block every action above, play this one
+# anyway. It must be something two standing Sims can do.
+ROMANCE_FORCED = {
+    'tease': 'mixer_social_Flirt_targeted_romance_alwaysOn',
+    'kiss': 'mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
+    'makeout': 'mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
+    'scold': 'mixer_social_YellAT_targeted_mean',
+    'shy': 'mixer_social_ShareInsecurities_targeted_friendly_emotionSpecific',
+    'kiss_back': 'mixer_social_PassionateKiss_targeted_romance_emotionSpecific',
+}
+
+# What Sims act out while they talk. The first one is forced if all are blocked.
+SCENE_ACTIONS = {
+    'angry': ('mixer_social_YellAT_targeted_mean',
+              'mixer_social_ChewOut_targeted_mean_emotionSpecific'),
+    'slap': ('mixer_social_SlapEmSilly_targeted_mischief_skills',),
+    'cold': ('mixer_social_BrushOff_targeted_mean_emotionSpecific',
+             'mixer_social_DismissGoodness_targeted_mean_alwaysOn'),
+    'sorry': ('mixer_social_Apologize_targeted_friendly_lowScore',
+              'mixer_social_BegForgiveness_targeted_friendly_lowScore'),
+    'talk': ('mixer_social_DeepConversation_targeted_Friendly_MiddleScore',),
+    'support': ('mixer_social_Hug_Friendly_Middlescore_NoMoodTest',
+                'mixer_social_CheerUp_targeted_friendly_emotionSpecific'),
+}
+REPLY_ANIMATION = {'amends': 'sorry', 'confess': 'sorry', 'excuse': 'talk',
+                   'deny': 'cold', 'blame': 'angry', 'silent': None}
+DECISION_ANIMATION = {
+    'forgive': 'support', 'distance': 'cold', 'cut_off': 'angry'}
+KIND_ANIMATION = {              # the witness first, then the answer
+    'supportive': {'opening': 'support', 'welcome': 'support',
+                   'friendly': 'talk', 'decline': 'cold'},
+    'attracted': {'opening': 'tease', 'welcome': 'tease',
+                  'friendly': 'talk', 'decline': 'cold'},
+}
+SCENE_PART_SIM_MINUTES = 15     # stop waiting for one animation after this
+SCENE_REPLAYS = 3               # times to replay an interrupted animation
+CHAT_RESTARTS = 3               # times to reopen a chat the game closed early
+SCENE_MAX_SIM_MINUTES = 120     # the whole talk, including your answer
+
+# If their friendship or romance (-100 to 100) is this low they hate each other,
+# and the surprise kiss becomes a slap. The slap ends the story.
+HATE_SCORE = -30
+SLAP_CHANGES = (-15, -10)       # (friendship, romance)
+
+# How the other Sim takes the surprise kiss. Their romance score (0 to 100) is
+# added to kiss_back and taken away from scold.
+KISS_REACTIONS = {'scold': 35, 'shy': 30, 'kiss_back': 35}
+KISS_CHANGES = {                # (friendship, romance)
+    'scold': (-12, -15), 'shy': (3, 10), 'kiss_back': (5, 25)}
 
 # --- Gossip -------------------------------------------------------------
 GOSSIP_CHECK_SIM_MINUTES = 5

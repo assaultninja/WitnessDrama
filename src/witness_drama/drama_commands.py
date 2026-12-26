@@ -73,6 +73,15 @@ def drama_romance(_connection=None):
         '{} romance(s) ready for the next step. Let the game run.'.format(count))
 
 
+@sims4.commands.Command('drama.kiss', command_type=sims4.commands.CommandType.Live)
+def drama_kiss(_connection=None):
+    """For testing: go straight to the surprise kiss."""
+    count = slow_romance.make_kiss_due()
+    sims4.commands.CheatOutput(_connection)(
+        '{} surprise kiss(es) ready. Let the game run.'.format(count) if count
+        else 'Nobody is attracted yet. Use drama.mood attracted first.')
+
+
 @sims4.commands.Command('drama.settings', command_type=sims4.commands.CommandType.Live)
 def drama_show_settings(_connection=None):
     output = sims4.commands.CheatOutput(_connection)

@@ -71,12 +71,15 @@ def set_attitude(event, wanted=None):
     event['attitude'] = wanted
 
 
-def begin(event, witness, target, other_name):
+def begin(event, witness, target, other_name, performance):
     """Play the scene once both Sims are standing together."""
     attitude = event['attitude']
     if attitude == 'attracted' and not may_be_attracted(witness, target):
         log('KIND memory #{}: attraction no longer possible'.format(event['id']))
+        performance.finish()
         return
+    acting = config.KIND_ANIMATION[attitude]
+    performance.add(acting['opening'], witness.sim_id)
     names = {'witness': witness.first_name, 'target': target.first_name,
              'other': other_name}
     title = '{witness} opens up to {target}'.format(**names)
@@ -87,8 +90,11 @@ def begin(event, witness, target, other_name):
         current = next((e for e in witness_memory.all_events()
                         if e['id'] == event['id']), None)
         if current is None or current['status'] != 'confronted':
+            performance.finish()
             return
         reply = reply or 'friendly'
+        performance.add(acting[reply], target.sim_id)
+        performance.finish()
         current['reply'] = reply
         current['decision'] = attitude
         if attitude == 'attracted':

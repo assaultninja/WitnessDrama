@@ -96,7 +96,9 @@ class Gossip:
 
     def _tick(self, _):
         try:
-            if not self.asking and delayed_confrontation.director.active is None:
+            from witness_drama import slow_romance      # avoids a circle
+            if not self.asking and not slow_romance.romance.scene and \
+                    not delayed_confrontation.director.is_busy():
                 self._look_for_gossip()
         except Exception:
             log_error('gossip')

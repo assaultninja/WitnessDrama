@@ -29,16 +29,16 @@ class Sim:
     def can_see(s,o): return s.sees
     is_dying=False; on_lot=True
     def is_on_active_lot(s): return s.on_lot
-    def push_super_affordance(s,aff,target,ctx): s.pushed=aff; s.ended=[]; return types.SimpleNamespace(interaction=types.SimpleNamespace(is_finishing=False,running=True,affordance=aff,cancel=lambda *a,**k:s.ended.append(a)))
+    def push_super_affordance(s,aff,target,ctx): s.pushed=aff; s.ended=[]; return types.SimpleNamespace(interaction=types.SimpleNamespace(social_group=types.SimpleNamespace(get_sis_registered_for_sim=lambda x:[types.SimpleNamespace(is_finishing=False,affordance=aff)]),is_finishing=False,running=True,affordance=aff,cancel=lambda *a,**k:s.ended.append(a)))
 class T: Interaction_Woohoo=1; Interaction_TryForBaby=2
 class Out: FAILURE='f'; SUCCESS='s'
 class PT: TargetSim=1; SocialGroup=2; AllSims=3
 mgr=types.SimpleNamespace(get=INFOS.get,instanced_sims_gen=lambda:iter(SIMS))
 def room(z,pos,l): return next(s.room for s in SIMS if s.position is pos)
-SCORES=[]; CHAT=type('sim_Chat',(),{}); TYPES={1:CHAT}
-mod('services',get_instance_manager=lambda t:types.SimpleNamespace(types=TYPES),sim_info_manager=lambda:mgr,current_zone_id=lambda:5,
+SCORES=[]; HAVE={}; BITS=[]; MET=type('has_met',(),{}); CHAT=type('sim_Chat',(),{}); TYPES={1:CHAT}
+mod('services',get_instance_manager=lambda t:types.SimpleNamespace(types=TYPES if t==1 else {1:MET}),sim_info_manager=lambda:mgr,current_zone_id=lambda:5,
  family_tree_service=lambda:types.SimpleNamespace(is_relationship_incest=lambda a,b:False),
- relationship_service=lambda:types.SimpleNamespace(get_relationship_score=lambda a,b,t=None:0,add_relationship_score=lambda a,b,n,t=None:SCORES.append((a,b,n)+((t,) if t else ()))),
+ relationship_service=lambda:types.SimpleNamespace(has_bit=lambda a,b,c:c in BITS,add_relationship_bit=lambda a,b,c:BITS.append(c),get_relationship_score=lambda a,b,t=None:HAVE.get(t,0),add_relationship_score=lambda a,b,n,t=None:SCORES.append((a,b,n)+((t,) if t else ()))),
  time_service=lambda:types.SimpleNamespace(sim_now=types.SimpleNamespace(absolute_minutes=lambda:NOW[0])),
  get_persistence_service=lambda:types.SimpleNamespace(get_save_slot_proto_guid=lambda:GUID[0]),
  get_event_manager=lambda:types.SimpleNamespace(register_single_event=lambda *a:None))
@@ -46,16 +46,26 @@ mod('alarms',add_alarm=lambda o,t,cb,repeating:ALARMS.append(cb) or cb,cancel_al
 mod('build_buy',get_room_id=room); mod('tag',Tag=T); mod('date_and_time',create_time_span=lambda minutes:minutes)
 mod('event_testing'); mod('event_testing.test_events',TestEvent=types.SimpleNamespace(InteractionStart=1))
 mod('interactions',ParticipantType=PT); mod('interactions.utils'); mod('interactions.utils.outcome_enums',OutcomeResult=Out)
-mod('sims4').__path__=[]; mod('sims4.resources',Types=types.SimpleNamespace(INTERACTION=1)); sys.modules['sims4'].resources=sys.modules['sims4.resources']
+mod('sims4').__path__=[]; mod('sims4.resources',Types=types.SimpleNamespace(INTERACTION=1,RELATIONSHIP_BIT=2)); sys.modules['sims4'].resources=sys.modules['sims4.resources']
 mod('interactions.interaction_finisher',FinishingType=types.SimpleNamespace(NATURAL='n'))
 class AOP:
-    refuse=(); played=[]
+    refuse=(); played=[]; forced=[]; by=[]; outcome=None
     def __init__(s,aff,target,sa,si): s.aff=aff
-    def test_and_execute(s,ctx):
-        if s.aff.__name__ in AOP.refuse: return None
-        AOP.played.append(s.aff.__name__); return True
+    def test(s,ctx): return s.aff.__name__ not in AOP.refuse
+    def interaction_factory(s,ctx): s.actor=ctx.sim; return types.SimpleNamespace(interaction=types.SimpleNamespace(is_finishing=False,name=s.aff.__name__,outcome=AOP.outcome))
+    def execute_interaction(s,i):
+        AOP.played.append(i.name); AOP.by.append(s.actor.sim_id); AOP.last=i
+        if hasattr(i,'test'): AOP.forced.append(i.name); assert i.test(skip_safe_tests=True)
+        return True
+mod('event_testing.results',TestResult=bool)
+class Single:
+    def __init__(s,actions): s._actions=actions
+def act(result,anim='a'): return types.SimpleNamespace(outcome_result=result,animation_ref=anim)
+def tested(*groups): return types.SimpleNamespace(_tested_outcomes=[types.SimpleNamespace(potential_outcomes=[types.SimpleNamespace(outcome=o) for o in g]) for g in groups],_fallback_outcomes=[types.SimpleNamespace(outcome=act('s','fallback'))])
+AOP.outcome=tested([act('f')],[act('s','good')])
+mod('interactions.utils.outcome',InteractionOutcomeSingle=Single)
 mod('interactions.aop',AffordanceObjectPair=AOP)
-mod('interactions.priority',Priority=types.SimpleNamespace(High=2)); mod('interactions.context',InteractionContext=type('IC',(),{'SOURCE_SCRIPT':1,'__init__':lambda s,*a:None})); mod('sims4.localization',LocalizationHelperTuning=types.SimpleNamespace(get_raw_text=str))
+mod('interactions.priority',Priority=types.SimpleNamespace(High=2,Critical=3)); mod('interactions.context',InteractionContext=type('IC',(),{'SOURCE_SCRIPT':1,'__init__':lambda s,sim,*a:setattr(s,'sim',sim)})); mod('sims4.localization',LocalizationHelperTuning=types.SimpleNamespace(get_raw_text=str))
 class Dlg:
     shown=[]
     def __init__(s,owner,text,title): s.owner,s.text,s.title=owner,text(),title(); s.response=None
@@ -72,8 +82,8 @@ mod('ui'); mod('ui.ui_dialog',UiDialog=Dlg,UiDialogResponse=Resp); mod('ui.ui_di
 class Zone:
     def on_loading_screen_animation_finished(self): return 'ok'
 mod('zone',Zone=Zone)
-from witness_drama import drama_config, drama_log, witness_memory as mem, witness_detection as det, delayed_confrontation as dc, branching_dialogue as bd, gossip_system as gs, positive_reactions as pr, slow_romance as sr, drama_settings as ds
-TYPES.update({n:type(n,(),{}) for v in drama_config.ROMANCE_ACTIONS.values() for n in v}); drama_config.SHOW_TEST_NOTIFICATIONS=False; drama_config.SUPPORTIVE_CHANCE=drama_config.ATTRACTED_CHANCE=0
+from witness_drama import drama_config, drama_log, witness_memory as mem, witness_detection as det, delayed_confrontation as dc, branching_dialogue as bd, gossip_system as gs, positive_reactions as pr, slow_romance as sr, drama_settings as ds, animations as an
+TYPES.update({n:type(n,(),{}) for d in (drama_config.ROMANCE_ACTIONS,drama_config.SCENE_ACTIONS) for v in d.values() for n in v}); drama_config.SHOW_TEST_NOTIFICATIONS=False; drama_config.SUPPORTIVE_CHANCE=drama_config.ATTRACTED_CHANCE=0
 FOLDER=tempfile.mkdtemp(); mem.mod_folder=ds.mod_folder=lambda:FOLDER
 ERR=[]; det.log_error=lambda w:ERR.append((w,sys.exc_info()))
 N=[0]
@@ -154,7 +164,7 @@ class Tests(unittest.TestCase):
         s.w.on_lot=False; drama_commands.drama_pairs(); s.assertEqual(out,['S1 X + S2 X','S1 X + S3 X (off the lot: S3)','End of valid test pairs.'])
 class Confront(unittest.TestCase):
     def setUp(s):
-        Tests.setUp(s); del SCORES[:]; s.d=dc.director; s.d.reset(); s.msg=[]
+        Tests.setUp(s); del SCORES[:]; s.d=dc.director; s.d.reset(); s.msg=[]; AOP.last=None; AOP.refuse=(); AOP.played.clear(); AOP.by.clear()
         s.old=det.show_message; det.show_message=lambda *a:s.msg.append(a)
         Info.get_sim_instance=lambda i:next((x for x in SIMS if x.sim_info is i),None)
         s.w.sim_info.so=[s.a.sim_info]; s.a.sim_info.so=[s.w.sim_info]
@@ -165,7 +175,7 @@ class Confront(unittest.TestCase):
         s.tick(); s.assertTrue(240<=s.e['confront_at']-NOW[0]<=1440); s.tick(200); s.assertIsNone(s.d.active)
         s.tick(1300); s.assertIs(s.w.pushed,CHAT); s.assertEqual(s.msg,[])
         s.w.position=V(0,4); s.tick(2); s.assertEqual((len(s.msg),s.e['status'],s.e['confronted']),(1,'confronted',1))
-        s.assertEqual(s.w.ended,[('n',)]); s.assertEqual(SCORES[0],(3,1,-30)); s.assertIn('decision',s.e); s.tick(5000); s.assertEqual(len(s.msg),1)
+        s.rest(); s.assertEqual(s.w.ended,[('n',)]); s.assertEqual(SCORES[0],(3,1,-30)); s.assertIn('decision',s.e); s.tick(5000); s.assertEqual(len(s.msg),1)
     def test_postponed(s):
         s.tick(); dc.make_all_due(); s.tick(); s.tick(60); s.assertEqual(s.w.ended,[('n',)]); s.assertIsNone(s.d.active); s.assertEqual((s.e['status'],s.e['confront_at']),('unresolved',NOW[0]+60))
     def test_busy(s):
@@ -176,6 +186,41 @@ class Confront(unittest.TestCase):
     def test_strangers_do_not_confront(s):
         s.e['relations']={'1':'acquaintance','2':'household_member'}; s.assertEqual(dc.pending(),[])
     def test_closest_first(s): s.assertEqual(dc.choose_target({'relations':{'1':'friend','2':'child'}}),(2,'child'))
+    def rest(s):
+        for _ in range(9):
+            if AOP.last: AOP.last.is_finishing=True
+            s.tick(1)
+    def acted(s): return [(i,n.split('_')[2]) for i,n in zip(AOP.by,AOP.played)]
+    def test_acts_out_the_talk(s):
+        s.a.sim_info.is_selectable=True; s.meet(); s.assertEqual(s.acted(),[(3,'YellAT')]); s.rest(); s.assertEqual(s.w.ended,[]); bd_old=bd.weighted; bd.weighted=lambda w:'forgive'
+        try: Dlg.shown[0].click(0)
+        finally: bd.weighted=bd_old
+        s.rest(); s.assertEqual(s.acted(),[(3,'YellAT'),(1,'Apologize'),(3,'Hug')]); s.assertEqual(s.w.ended,[('n',)]); s.assertFalse(s.d.is_busy())
+    def test_kind_actions_are_never_rejected(s):
+        chat=types.SimpleNamespace(is_finishing=False,affordance=CHAT); shared=AOP.outcome
+        for k in ('support','talk','sorry','shy'): s.assertEqual(an.play(k,s.w,s.a,chat).outcome._actions.animation_ref,'good',k)
+        for k in an.HOSTILE: s.assertIs(an.play(k,s.w,s.a,chat).outcome,shared,k)
+        n=len(AOP.played); AOP.refuse=drama_config.SCENE_ACTIONS['support']; AOP.outcome=types.SimpleNamespace()
+        try: s.assertIsNone(an.play('support',s.w,s.a,chat))
+        finally: AOP.outcome=shared
+        s.assertEqual(len(AOP.played),n)
+    def test_closed_chat_reopened(s):
+        s.a.sim_info.is_selectable=True; s.meet(); s.d.performance.chat.is_finishing=True; Dlg.shown[0].click(0); s.rest(); s.rest()
+        s.assertEqual([x[1] for x in s.acted()][:2],['YellAT','Apologize']); s.assertEqual(len(AOP.played),3); s.assertFalse(s.d.is_busy())
+    def test_chat_closed_on_the_way(s):
+        s.tick(); dc.make_all_due(); s.tick(); s.d.chat.is_finishing=True; s.tick(1); s.assertFalse(s.d.chat.is_finishing); s.assertEqual(s.d.restarts,2); s.assertEqual(s.e['status'],'unresolved')
+    def test_chat_that_never_stays_open(s):
+        s.a.sim_info.is_selectable=True; old=dc.reopen_chat; dc.reopen_chat=lambda *a:None
+        try: s.meet(); s.d.performance.chat.is_finishing=True; Dlg.shown[0].click(0); s.rest()
+        finally: dc.reopen_chat=old
+        s.assertIn('decision',s.e); s.assertFalse(s.d.is_busy())
+    def test_unanswered_talk_ends(s): s.a.sim_info.is_selectable=True; s.meet(); s.tick(121); s.assertEqual(s.w.ended,[('n',)]); s.assertFalse(s.d.is_busy())
+    def test_no_romance_acted_by_relatives(s):
+        s.a.sim_info.genealogy.s=[3]; AOP.played.clear()
+        for k in an.ROMANTIC: s.assertIsNone(an.play(k,s.w,s.a,types.SimpleNamespace(is_finishing=False,affordance=CHAT)))
+        s.a.sim_info.is_young_adult_or_older=False
+        for k in drama_config.SCENE_ACTIONS: s.assertIsNone(an.play(k,s.w,s.a,types.SimpleNamespace(is_finishing=False,affordance=CHAT)))
+        s.assertEqual(AOP.played,[])
     def meet(s): s.w.position=V(0,4); s.tick(); dc.make_all_due(); del SCORES[:],Dlg.shown[:]; s.tick(5)
     def test_player_picks_reply(s):
         s.a.sim_info.is_selectable=True; s.meet(); d,=Dlg.shown
@@ -193,7 +238,7 @@ class Confront(unittest.TestCase):
         s.e['relations']={'1':'child','2':'acquaintance'}
         for n in range(30): dc.replay_all(); s.tick(); s.tick(500)
         s.w.position=V(0,4); del SCORES[:]
-        for n in range(30): dc.replay_all(); s.tick(1)
+        for n in range(30): dc.replay_all(); s.tick(1); s.rest()
         s.assertGreater(len(SCORES),29); s.assertFalse([x for x in SCORES if len(x)>3])
     def test_answer_after_reload_ignored(s):
         s.a.sim_info.is_selectable=True; s.meet(); NOW[0]-=3; mem.load(); n=len(SCORES); Dlg.shown[0].click(0); s.assertEqual(len(SCORES),n); s.assertNotIn('reply',mem.all_events()[0])
@@ -276,24 +321,75 @@ class Kind(unittest.TestCase):
 class Romance(unittest.TestCase):
     tick=Kind.tick
     def setUp(s):
-        Kind.setUp(s); s.r=sr.romance; s.r.clear(); AOP.played.clear(); AOP.refuse=(); s.a.sim_info.is_selectable=True
-        dc.set_mood('attracted'); s.tick(); Dlg.shown.pop().click(0); s.d.reset(); del SCORES[:],s.msg[:]
+        Kind.setUp(s); s.r=sr.romance; s.r.clear(); AOP.played.clear(); AOP.refuse=(); AOP.forced.clear(); AOP.by.clear(); BITS.clear(); s.a.sim_info.is_selectable=True
+        dc.set_mood('attracted'); s.tick(); Dlg.shown.pop().click(0); s.d.reset(); del SCORES[:],s.msg[:]; AOP.played.clear(); AOP.by.clear(); s.w.ended=[]
     def tearDown(s): s.r.clear(); Kind.tearDown(s)
     def step(s,button):
         sr.make_all_due(); s.r._tick(None); s.r._tick(None)
         if button is not None: Dlg.shown.pop().click(button)
-    def rest(s): NOW[0]+=21; s.r._tick(None)
+    def rest(s):
+        for _ in range(4):
+            if AOP.last: AOP.last.is_finishing=True
+            NOW[0]+=1; s.r._tick(None)
+    def test_interrupted_kiss_replayed(s):
+        sr.make_kiss_due(); s.step(None); AOP.last.is_finishing=True; AOP.last.finishing_type='FinishingType.DISPLACED'; s.r._tick(None)
+        s.assertNotIn('kiss_reaction',s.e); s.r._tick(None); s.assertEqual(AOP.played,[KISS]*2); s.rest(); s.assertIn('kiss_reaction',s.e)
+    def test_displaced_after_result_counts(s):
+        sr.make_kiss_due(); s.step(None); AOP.last.is_finishing=True; AOP.last.finishing_type='FinishingType.DISPLACED'; AOP.last.global_outcome_result='s'; s.r._tick(None); s.assertIn('kiss_reaction',s.e)
+    def test_chat_reopened_once_a_minute(s):
+        old=dc.reopen_chat; n=[]; dc.reopen_chat=lambda *a:n.append(1)
+        try: s.r.chat=types.SimpleNamespace(is_finishing=True); s.r._act('kiss',s.w,s.a); s.r.show.tick(); s.r.show.tick(); s.assertEqual(len(n),1)
+        finally: dc.reopen_chat=old
+    def test_no_reaction_without_a_kiss(s):
+        sr.make_kiss_due(); s.step(None)
+        for _ in range(12):
+            if s.r.scene: AOP.last.is_finishing=True; AOP.last.finishing_type='FinishingType.SOCIALS'; s.r._tick(None)
+        s.assertIsNone(s.r.scene); s.assertEqual(len(AOP.played),4); s.assertNotIn('kiss_reaction',s.e); s.assertEqual(SCORES,[]); s.assertEqual(s.e['romance'],{'step':1,'next_at':NOW[0]+60})
+    def kiss(s,reaction):
+        old=bd.weighted; bd.weighted=lambda w:reaction
+        try:
+            s.step(None); AOP.last.is_finishing=True; s.r._tick(None)
+        finally: bd.weighted=old
     def test_full_story(s):
-        s.step(0); s.rest(); s.assertEqual(s.w.ended,[('n',)]); s.step(0); s.rest(); s.step(0); s.rest()
-        s.assertEqual(AOP.played,[drama_config.ROMANCE_ACTIONS[k][0] for k in sr.STEPS]); s.assertEqual(sr.waiting(),[]); s.assertEqual(len(s.msg),3)
+        s.step(0); s.rest(); s.assertEqual(s.w.ended,[('n',)]); s.kiss('kiss_back'); s.rest(); s.step(0); s.rest()
+        A=drama_config.ROMANCE_ACTIONS; s.assertEqual(AOP.played,[A[k][0] for k in ('tease','kiss','kiss_back','makeout')]); s.assertEqual(AOP.by,[3,3,1,3]); s.assertEqual(sr.waiting(),[]); s.assertEqual(BITS,[MET])
+    def test_kiss_never_asks_and_waits(s):
+        s.step(0); s.rest(); s.step(None); s.assertEqual(Dlg.shown,[]); s.assertEqual(AOP.played[-1],KISS); n=len(AOP.played); s.r._tick(None); s.assertEqual(len(AOP.played),n)
+        NOW[0]+=31; s.r._tick(None); s.assertEqual(len(AOP.played),n+1); s.assertEqual(AOP.by[-1],1)
+    def test_shy_goes_on(s): s.step(0); s.rest(); s.kiss('shy'); s.assertEqual(s.e['romance']['step'],2); s.assertIn((3,1,10,'romance'),SCORES)
+    def test_action_end_closes_chat(s): s.step(0); AOP.last.is_finishing=True; s.r._tick(None); s.assertEqual(s.w.ended,[('n',)])
+    def test_forced_when_refused(s):
+        s.step(0); s.rest(); AOP.refuse=drama_config.ROMANCE_ACTIONS['kiss']; s.step(None); s.assertEqual(AOP.forced,[KISS])
+    def test_forced_never_for_relative_or_minor(s):
+        s.step(0); s.rest(); AOP.refuse=drama_config.ROMANCE_ACTIONS['kiss']; AOP.played.clear()
+        s.a.sim_info.is_young_adult_or_older=False; s.assertIsNone(an.play('kiss',s.w,s.a,types.SimpleNamespace(is_finishing=False,affordance=CHAT))); s.a.sim_info.is_young_adult_or_older=True
+        s.w.sim_info.genealogy.s=[1]; s.assertIsNone(an.play('kiss',s.w,s.a,types.SimpleNamespace(is_finishing=False,affordance=CHAT))); sr.make_kiss_due(); s.step(None); s.assertEqual(AOP.played,[])
+    def test_closed_chat_retried_then_postponed(s):
+        sr.make_all_due(); s.r._tick(None)
+        for n in range(3): s.r.chat.is_finishing=True; s.r._tick(None); s.assertFalse(s.r.chat.is_finishing)
+        s.r.chat.is_finishing=True; s.r._tick(None); s.assertIsNone(s.r.scene); s.assertEqual(len(sr.waiting()),1)
+    def test_hate_slaps_like_kisses(s):
+        SLAP=drama_config.SCENE_ACTIONS['slap'][0]
+        for track in (None,'romance'):
+            for score,first in ((-30,SLAP),(-29,KISS)):
+                HAVE[track]=score; AOP.played.clear(); AOP.by.clear(); s.msg.clear()
+                try:
+                    s.assertEqual(sr.make_kiss_due(),1); s.step(None); s.rest(); s.rest()
+                finally: HAVE.clear()
+                s.assertEqual(AOP.played[0],first); s.assertIsNone(s.r.scene); s.assertEqual(len(s.msg),1)
+                if first==SLAP: s.assertEqual((AOP.by,'YellAT' in AOP.played[1],s.e['kiss_reaction']),([3,1],True,'slap')); s.assertNotIn('romance',s.e); s.assertIn('S2',s.msg[0][2]); s.assertNotIn('{',s.msg[0][2])
+        for x in list(sr.romance_lines.SLAP['text'])+list(sr.romance_lines.SLAP['after'])+[sr.romance_lines.SLAP['title']]: s.assertNotIn('{',x.format(witness='a',target='b',other='c'))
+    def test_kiss_command(s): s.assertEqual(sr.make_kiss_due(),1); s.step(None); s.assertEqual(AOP.played,[KISS])
+    def test_all_forced_names_known(s):
+        for k,n in drama_config.ROMANCE_FORCED.items(): s.assertIn(n,drama_config.ROMANCE_ACTIONS[k])
     def test_waits_between_steps(s): s.r._tick(None); s.assertIsNone(s.r.scene); s.step(0); s.rest(); s.r._tick(None); s.assertIsNone(s.r.scene)
-    def test_pulling_away_ends_it(s):
-        s.step(0); s.rest(); AOP.played.clear(); s.step(1); s.assertEqual(AOP.played,[]); s.assertNotIn('romance',s.e); s.assertIn((3,1,-15,'romance'),SCORES); s.assertIsNone(s.r.scene)
+    def test_scolding_ends_it(s):
+        s.step(0); s.rest(); s.kiss('scold'); s.assertEqual(AOP.played[-1],drama_config.ROMANCE_ACTIONS['scold'][0]); s.assertNotIn('romance',s.e); s.assertIn((3,1,-15,'romance'),SCORES); s.rest(); s.assertIsNone(s.r.scene)
     def test_closing_window_is_refusal(s):
         sr.make_all_due(); s.r._tick(None); s.r._tick(None); Dlg.shown.pop().click(None); s.assertEqual(AOP.played,[]); s.assertNotIn('romance',s.e)
-    def test_not_today_can_retry(s): s.step(0); s.rest(); s.step(0); s.rest(); s.step(1); s.assertEqual(len(sr.waiting()),1)
+    def test_not_today_can_retry(s): s.step(0); s.rest(); s.kiss('shy'); s.rest(); s.step(1); s.assertEqual(len(sr.waiting()),1)
     def test_next_animation_tried(s):
-        s.step(0); s.rest(); AOP.refuse=drama_config.ROMANCE_ACTIONS['kiss'][:1]; s.step(0); s.assertEqual(AOP.played[-1],drama_config.ROMANCE_ACTIONS['kiss'][1])
+        s.step(0); s.rest(); AOP.refuse=drama_config.ROMANCE_ACTIONS['kiss'][:1]; s.step(None); s.assertEqual(AOP.played[-1],drama_config.ROMANCE_ACTIONS['kiss'][1])
     def test_relative_or_minor_never(s):
         s.w.sim_info.genealogy.s=[1]; s.step(None); s.assertEqual((AOP.played,Dlg.shown,sr.waiting()),([],[],[]))
         s.w.sim_info.genealogy.s=[]; s.e['romance']={'step':1,'next_at':0}; s.a.sim_info.is_young_adult_or_older=False; s.step(None); s.assertEqual((AOP.played,Dlg.shown),([],[]))

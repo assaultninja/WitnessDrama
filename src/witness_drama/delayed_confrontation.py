@@ -10,7 +10,7 @@ from interactions.interaction_finisher import FinishingType
 from interactions.priority import Priority
 
 from witness_drama import drama_config as config
-from witness_drama import drama_settings
+from witness_drama import animations, drama_settings
 from witness_drama import (
     branching_dialogue, positive_reactions, witness_detection, witness_memory)
 from witness_drama.confrontation_lines import HEARD_LINES, LINES
@@ -78,7 +78,7 @@ def reopen():
         if event['status'] == 'confronted':
             event['status'] = 'unresolved'
             for key in ('confronted', 'confronted_at', 'reply', 'decision',
-                        'attitude', 'crush', 'romance'):
+                        'attitude', 'crush', 'romance', 'kiss_reaction'):
                 event.pop(key, None)
 
 
@@ -118,12 +118,21 @@ def walk_over(witness, target):
         log('CONFRONT cannot find ' + config.WALK_OVER_INTERACTION)
         return None
     context = InteractionContext(
-        witness, InteractionContext.SOURCE_SCRIPT, Priority.High)
+        witness, InteractionContext.SOURCE_SCRIPT, Priority.Critical)
     result = witness.push_super_affordance(chat, target, context)
     if not result:
         log('CONFRONT the game refused the chat: {}'.format(result))
         return None
     return result
+
+
+def reopen_chat(witness_id, target_id):
+    """Start the chat again after the game closed it. None if it failed."""
+    witness, target = find_sim(witness_id), find_sim(target_id)
+    if busy_reason(witness) or busy_reason(target):
+        return None
+    result = walk_over(witness, target)
+    return result.interaction if result is not None else None
 
 
 class Director:
@@ -136,9 +145,14 @@ class Director:
     def reset(self):
         self.active = None          # (event, witness id, target id, relation)
         self.chat = None            # the chat we started, so we can end it
+        self.performance = None     # the talk being acted out
+        self.restarts = 0
         self.give_up_at = 0
         self.quiet_until = 0
         self.last_reason = {}       # event id -> last logged reason
+
+    def is_busy(self):
+        return self.active is not None or self.performance is not None
 
     def start(self):
         if self.alarm is not None:
@@ -153,13 +167,17 @@ class Director:
 
     def _tick(self, _):
         try:
-            if self.active:
+            if self.performance is not None:
+                self.performance.tick()
+                if self.performance.over:
+                    self.performance = None
+            elif self.active:
                 self._continue()
             else:
                 self._begin_next()
         except Exception:
             log_error('confrontation')
-            self.active = None
+            self.active = self.performance = None
             self._end_chat()
             self.quiet_until = witness_memory.now_minutes() + 60
 
@@ -200,17 +218,17 @@ class Director:
                 self._explain(event, 'NPC stories are switched off')
                 continue
             near = together(witness, target)
-            if not near:
-                result = walk_over(witness, target)
-                if result is None:
-                    event['confront_at'] = \
-                        now + config.CONFRONT_RETRY_SIM_MINUTES
-                    continue
-                self.chat = result.interaction
+            # The chat is needed even when they are close, for the animations.
+            result = walk_over(witness, target)
+            if result is None and not near:
+                event['confront_at'] = now + config.CONFRONT_RETRY_SIM_MINUTES
+                continue
+            self.chat = result.interaction if result is not None else None
             log('CONFRONT memory #{} started, {}'.format(
                 event['id'], 'already together' if near else 'walking over'))
             self.active = (event, event['witness'], target_id, relation)
             self.give_up_at = now + config.CONFRONT_WALK_SIM_MINUTES
+            self.restarts = config.CHAT_RESTARTS
             self._continue()
             return
 
@@ -230,18 +248,29 @@ class Director:
         now = witness_memory.now_minutes()
         witness, target = find_sim(witness_id), find_sim(target_id)
         reason = busy_reason(witness) or busy_reason(target)
-        if reason or now > self.give_up_at:
+        near = not reason and together(witness, target)
+        if reason or (now > self.give_up_at and not near):
             log('CONFRONT memory #{} postponed: {}'.format(
                 event['id'], reason or 'could not reach them in time'))
             event['confront_at'] = now + config.CONFRONT_RETRY_SIM_MINUTES
             witness_memory.save()
             self.active = None
             self._end_chat()
-        elif together(witness, target):
+        elif near and (self.chat is None or self.chat.running or
+                       self.chat.is_finishing or now > self.give_up_at):
             self.active = None
             self.quiet_until = now + config.CONFRONT_GAP_SIM_MINUTES
-            self._end_chat()
+            self.performance = animations.Performance(
+                self.chat, witness, target,
+                lambda: reopen_chat(witness_id, target_id))
+            self.chat = None
             self._confront(event, witness.sim_info, target.sim_info, relation)
+        elif self.chat is not None and self.chat.is_finishing and \
+                self.restarts > 0:
+            self.restarts -= 1
+            log('CONFRONT memory #{}: the chat closed on the way, trying '
+                'again'.format(event['id']))
+            self.chat = reopen_chat(witness_id, target_id)
 
     def _confront(self, event, witness, target, relation):
         # Save first, so an error below can never repeat the same scene.
@@ -253,7 +282,8 @@ class Director:
         other = services.sim_info_manager().get(other_id)
         other_name = other.first_name if other else 'them'
         if event.get('attitude', 'hurt') != 'hurt':
-            positive_reactions.begin(event, witness, target, other_name)
+            positive_reactions.begin(
+                event, witness, target, other_name, self.performance)
             return
         group = line_group(relation)
         change = -config.CONFRONT_FRIENDSHIP_LOSS[group] * \
@@ -268,7 +298,8 @@ class Director:
             other=other_name)
         branching_dialogue.Conversation(
             event['id'], witness, target, group, other_name, opening,
-            heard=not event['observed']).begin()
+            heard=not event['observed'],
+            performance=self.performance).begin()
 
 
 director = Director()

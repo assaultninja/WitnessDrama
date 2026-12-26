@@ -52,7 +52,8 @@ def ask(owner, title, text, choices, on_choice):
 
 class Conversation:
     def __init__(self, event_id, witness, target, group, other_name, opening,
-                 heard=False):
+                 heard=False, performance=None):
+        self.performance = performance
         self.heard = heard          # was told about it, did not see it
         self.event_id = event_id
         self.witness = witness
@@ -68,7 +69,12 @@ class Conversation:
         return [(key, lines[key][self.group].format(**self.names))
                 for key in lines]
 
+    def _act(self, kind, sim_info):
+        if self.performance is not None:
+            self.performance.add(kind, sim_info.sim_id)
+
     def begin(self):
+        self._act('angry', self.witness)
         if drama_settings.player_chooses(self.target):
             ask(self.target, self.title, self.opening,
                 self._choices(REPLIES), self.on_reply)
@@ -77,6 +83,7 @@ class Conversation:
 
     def on_reply(self, reply):
         self.reply = reply or 'silent'
+        self._act(config.REPLY_ANIMATION[self.reply], self.target)
         if drama_settings.player_chooses(self.witness) and not drama_settings.player_chooses(self.target):
             text = '{}: {}\n\n{}'.format(
                 self.names['witness'], self.opening, self._reply_text())
@@ -102,7 +109,12 @@ class Conversation:
         if event is None or event['status'] != 'confronted':
             log('TALK memory #{} no longer matches, ignored'.format(
                 self.event_id))
+            if self.performance is not None:
+                self.performance.finish()
             return
+        self._act(config.DECISION_ANIMATION[decision], self.witness)
+        if self.performance is not None:
+            self.performance.finish()
         event['reply'] = self.reply
         event['decision'] = decision
         witness_memory.save()
