@@ -1,0 +1,29 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Logs
+*.log
+
+# Build output (regenerate with build.py)
+/build/
+*.ts4script
+
+# Bundled Python 3.7 runtime
+/python37/
+
+# Virtual environments
+.venv/
+venv/
+
+# Editor / OS files
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+
+# Local version backups
+/backup/
+
+# Local handoff notes
+/HANDOFF.md
